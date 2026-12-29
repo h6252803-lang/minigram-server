@@ -107,9 +107,10 @@ jobs:
             }
           }
           EOF
-
-          cd android-app
-          gradle assembleRelease --no-daemon
+      - name: Build APK
+       run: |
+        cd android-app
+        gradle assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
