@@ -17,10 +17,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Build Debug APK
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
           cd android-app
           chmod +x gradlew 2>/dev/null || true
@@ -35,3 +35,4 @@ jobs:
         with:
           name: MiniGram-debug-apk
           path: android-app/app/build/outputs/apk/debug/*.apk
+  
