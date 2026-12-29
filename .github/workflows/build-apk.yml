@@ -12,18 +12,19 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-        - name: Install Android SDK 34
+
+      - name: Install Android SDK 34
         run: |
           mkdir -p $HOME/android-sdk/cmdline-tools
           curl -sSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
           unzip -q cmdline-tools.zip -d $HOME/android-sdk/cmdline-tools
           mv $HOME/android-sdk/cmdline-tools/cmdline-tools $HOME/android-sdk/cmdline-tools/latest
-          yes | $HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$HOME/android-sdk "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          yes | $HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$HOME/android-sdk "platforms;android-34" "build-tools;34.0.0"
           echo "ANDROID_HOME=$HOME/android-sdk" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$HOME/android-sdk" >> $GITHUB_ENV
           echo "$HOME/android-sdk/cmdline-tools/latest/bin:$HOME/android-sdk/platform-tools" >> $GITHUB_PATH
 
-      - name: Create minimal Android WebView project & build universal APK
+      - name: Create minimal Android WebView project
         run: |
           mkdir -p android-app/app/src/main/java/com/minigram/app
           mkdir -p android-app/app/src/main/res/values
@@ -62,7 +63,7 @@ jobs:
               abi {
                 enable true
                 reset()
-                include 'armeabi-v7a', 'arm64-v8a', 'x86_64'
+                include 'armeabi-v7a', 'arm64-v8a'
                 universalApk true
               }
             }
@@ -102,17 +103,18 @@ jobs:
               s.setJavaScriptEnabled(true);
               s.setDomStorageEnabled(true);
               webView.setWebViewClient(new WebViewClient());
-              webView.loadUrl("https://minigram-server-cw5j.onrender.com/");
+              webView.loadUrl("https://minigram-server.onrender.com");
               setContentView(webView);
             }
           }
           EOF
+
       - name: Build APK
-       run: |
-        cd android-app
-        gradle assembleRelease --no-daemon
+        run: |
+          cd android-app
+          gradle assembleRelease --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
           name: MiniGram-universal-apk
-          path: android-app/app/build/outputs/apk/release/*universal*.apk
+          path: android-app/app/build/outputs/apk/release/*.apk
