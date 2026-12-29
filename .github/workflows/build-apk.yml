@@ -1,0 +1,107 @@
+name: Build MiniGram APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Create minimal Android WebView project & build universal APK
+        run: |
+          mkdir -p android-app/app/src/main/java/com/minigram/app
+          mkdir -p android-app/app/src/main/res/values
+
+          cat << 'EOF' > android-app/settings.gradle
+          rootProject.name = "MiniGram"
+          include ':app'
+          EOF
+
+          cat << 'EOF' > android-app/build.gradle
+          buildscript {
+            repositories { google(); mavenCentral() }
+            dependencies { classpath 'com.android.tools.build:gradle:8.2.2' }
+          }
+          allprojects {
+            repositories { google(); mavenCentral() }
+          }
+          EOF
+
+          cat << 'EOF' > android-app/app/build.gradle
+          plugins { id 'com.android.application' }
+          android {
+            namespace "com.minigram.app"
+            compileSdk 34
+            defaultConfig {
+              applicationId "com.minigram.app"
+              minSdk 23
+              targetSdk 34
+              versionCode 1
+              versionName "1.0"
+            }
+            buildTypes {
+              release { minifyEnabled false }
+            }
+            splits {
+              abi {
+                enable true
+                reset()
+                include 'armeabi-v7a', 'arm64-v8a', 'x86_64'
+                universalApk true
+              }
+            }
+          }
+          EOF
+
+          cat << 'EOF' > android-app/app/src/main/AndroidManifest.xml
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application
+              android:label="MiniGram"
+              android:usesCleartextTraffic="true">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > android-app/app/src/main/java/com/minigram/app/MainActivity.java
+          package com.minigram.app;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+            @Override
+            protected void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              WebView webView = new WebView(this);
+              WebSettings s = webView.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              webView.setWebViewClient(new WebViewClient());
+              webView.loadUrl("https://minigram-server-cw5j.onrender.com/");
+              setContentView(webView);
+            }
+          }
+          EOF
+
+          cd android-app
+          gradle assembleRelease --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniGram-universal-apk
+          path: android-app/app/build/outputs/apk/release/*universal*.apk
