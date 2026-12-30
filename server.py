@@ -1,15 +1,19 @@
 import json
 import sqlite3
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Set
 
-from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, File, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 BASE_DIR = Path(__file__).resolve().parent
 INDEX_FILE = BASE_DIR / "index.html"
+UPLOAD_DIR = BASE_DIR / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
 
 app = FastAPI()
 app.add_middleware(
@@ -18,6 +22,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 
 conn = sqlite3.connect("messages.db", check_same_thread=False)
 conn.execute(
@@ -28,11 +33,18 @@ conn.execute(
         recipient TEXT,
         sender_name TEXT,
         text TEXT,
+        audio_url TEXT,
         created_at TEXT
     )
     """
 )
 conn.commit()
+
+# Eski jadvalda audio_url bo'lmasa, xavfsiz qo'shib qo'yamiz
+cols = [r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()]
+if "audio_url" not in cols:
+    conn.execute("ALTER TABLE messages ADD COLUMN audio_url TEXT")
+    conn.commit()
 
 rooms: Dict[str, Set[WebSocket]] = {}
 
@@ -45,12 +57,21 @@ def digits(phone: str) -> str:
 def home():
     if INDEX_FILE.exists():
         return FileResponse(INDEX_FILE)
-    return HTMLResponse("<h3>MiniGram server ishlayapti, lekin index.html topilmadi.</h3>", status_code=404)
+    return HTMLResponse("<h3>index.html topilmadi.</h3>", status_code=404)
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.post("/upload-audio")
+async def upload_audio(file: UploadFile = File(...)):
+    ext = Path(file.filename or "voice.webm").suffix or ".webm"
+    filename = f"{uuid.uuid4().hex}{ext}"
+    out_path = UPLOAD_DIR / filename
+    out_path.write_bytes(await file.read())
+    return {"ok": True, "url": f"/uploads/{filename}"}
 
 
 @app.get("/history/{my_phone}/{peer_phone}")
@@ -59,7 +80,7 @@ def get_history(my_phone: str, peer_phone: str):
     cur = conn.cursor()
     rows = cur.execute(
         """
-        SELECT sender, recipient, sender_name, text, created_at
+        SELECT sender, recipient, sender_name, text, COALESCE(audio_url, ''), created_at
         FROM messages
         WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
         ORDER BY id ASC
@@ -73,7 +94,8 @@ def get_history(my_phone: str, peer_phone: str):
             "to": r[1],
             "fromName": r[2],
             "text": r[3],
-            "time": r[4],
+            "audio_url": r[4],
+            "time": r[5],
         }
         for r in rows
     ]
@@ -92,16 +114,17 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
             now = data.get("time") or datetime.utcnow().isoformat()
             sender_name = str(data.get("fromName", me))
             text = str(data.get("text", "")).strip()
-            if not text:
+            audio_url = str(data.get("audio_url", "")).strip()
+            if not text and not audio_url:
                 continue
 
             cur = conn.cursor()
             cur.execute(
                 """
-                INSERT INTO messages (sender, recipient, sender_name, text, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO messages (sender, recipient, sender_name, text, audio_url, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (me, to_phone, sender_name, text, now),
+                (me, to_phone, sender_name, text, audio_url, now),
             )
             conn.commit()
 
@@ -111,6 +134,7 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
                     "fromName": sender_name,
                     "to": to_phone,
                     "text": text,
+                    "audio_url": audio_url,
                     "time": now,
                 }
             )
@@ -122,68 +146,3 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
                         rooms[target].discard(sock)
     except WebSocketDisconnect:
         rooms.get(me, set()).discard(websocket)
-
-
-@app.post("/login")
-def login(payload: dict = Body(...)):
-    phone = digits(str(payload.get("phone", "")))
-    if not phone:
-        return {"ok": False, "error": "phone required"}
-    name = str(payload.get("name", "")).strip() or phone
-    return {"ok": True, "phone": phone, "user": {"phone": phone, "name": name}}
-
-
-@app.get("/messages")
-def get_messages(phone: str = ""):
-    cur = conn.cursor()
-    p = digits(phone)
-    if p:
-        rows = cur.execute(
-            """
-            SELECT id, sender, recipient, sender_name, text, created_at
-            FROM messages
-            WHERE sender = ? OR recipient = ?
-            ORDER BY id ASC
-            """,
-            (p, p),
-        ).fetchall()
-    else:
-        rows = cur.execute(
-            """
-            SELECT id, sender, recipient, sender_name, text, created_at
-            FROM messages
-            ORDER BY id ASC
-            """
-        ).fetchall()
-    return [
-        {
-            "id": r[0],
-            "sender": r[1],
-            "recipient": r[2],
-            "sender_name": r[3],
-            "text": r[4],
-            "created_at": r[5],
-        }
-        for r in rows
-    ]
-
-
-@app.post("/messages")
-def send_message(payload: dict = Body(...)):
-    sender = digits(str(payload.get("sender", "")))
-    recipient = digits(str(payload.get("recipient", "")))
-    sender_name = str(payload.get("sender_name", "")).strip() or sender
-    text = str(payload.get("text", "")).strip()
-    if not sender or not recipient or not text:
-        return {"ok": False, "error": "sender, recipient, text required"}
-    created_at = datetime.utcnow().isoformat()
-    cur = conn.cursor()
-    cur.execute(
-        """
-        INSERT INTO messages (sender, recipient, sender_name, text, created_at)
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (sender, recipient, sender_name, text, created_at),
-    )
-    conn.commit()
-    return {"ok": True, "created_at": created_at}
