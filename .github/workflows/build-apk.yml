@@ -19,10 +19,11 @@ jobs:
 
       - name: Prepare Android project
         run: |
+          rm -rf android-app
           mkdir -p android-app/app/src/main/java/com/minigram/app
           mkdir -p android-app/app/src/main/res/drawable
-          mkdir -p android-app/app/src/main/res/mipmap-hdpi
           mkdir -p android-app/app/src/main/res/mipmap-mdpi
+          mkdir -p android-app/app/src/main/res/mipmap-hdpi
           mkdir -p android-app/app/src/main/res/mipmap-xhdpi
           mkdir -p android-app/app/src/main/res/mipmap-xxhdpi
           mkdir -p android-app/app/src/main/res/mipmap-xxxhdpi
@@ -63,8 +64,8 @@ jobs:
               applicationId 'com.minigram.app'
               minSdk 23
               targetSdk 34
-              versionCode 1
-              versionName '1.0'
+              versionCode 2
+              versionName '1.1'
             }
 
             buildTypes {
@@ -91,28 +92,37 @@ jobs:
           </shape>
           EOF
 
-          cat << 'EOF' > android-app/app/src/main/res/mipmap-hdpi/ic_launcher.xml
+          cat << 'EOF' > android-app/app/src/main/res/drawable/ic_launcher_fg.xml
           <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
             <item android:drawable="@drawable/ic_launcher_bg" />
           </layer-list>
           EOF
 
-          cp android-app/app/src/main/res/mipmap-hdpi/ic_launcher.xml android-app/app/src/main/res/mipmap-mdpi/ic_launcher.xml
-          cp android-app/app/src/main/res/mipmap-hdpi/ic_launcher.xml android-app/app/src/main/res/mipmap-xhdpi/ic_launcher.xml
-          cp android-app/app/src/main/res/mipmap-hdpi/ic_launcher.xml android-app/app/src/main/res/mipmap-xxhdpi/ic_launcher.xml
-          cp android-app/app/src/main/res/mipmap-hdpi/ic_launcher.xml android-app/app/src/main/res/mipmap-xxxhdpi/ic_launcher.xml
+          cp android-app/app/src/main/res/drawable/ic_launcher_fg.xml android-app/app/src/main/res/mipmap-mdpi/ic_launcher.png
+          cp android-app/app/src/main/res/drawable/ic_launcher_fg.xml android-app/app/src/main/res/mipmap-hdpi/ic_launcher.png
+          cp android-app/app/src/main/res/drawable/ic_launcher_fg.xml android-app/app/src/main/res/mipmap-xhdpi/ic_launcher.png
+          cp android-app/app/src/main/res/drawable/ic_launcher_fg.xml android-app/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          cp android-app/app/src/main/res/drawable/ic_launcher_fg.xml android-app/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+          cp android-app/app/src/main/res/mipmap-mdpi/ic_launcher.png android-app/app/src/main/res/mipmap-mdpi/ic_launcher_round.png
+          cp android-app/app/src/main/res/mipmap-hdpi/ic_launcher.png android-app/app/src/main/res/mipmap-hdpi/ic_launcher_round.png
+          cp android-app/app/src/main/res/mipmap-xhdpi/ic_launcher.png android-app/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png
+          cp android-app/app/src/main/res/mipmap-xxhdpi/ic_launcher.png android-app/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png
+          cp android-app/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png android-app/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png
 
           cat << 'EOF' > android-app/app/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
             <uses-permission android:name="android.permission.INTERNET" />
+            <uses-permission android:name="android.permission.RECORD_AUDIO" />
+            <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
             <application
-              android:label="MiniGram"
-              android:icon="@mipmap/ic_launcher"
-              android:roundIcon="@mipmap/ic_launcher"
-              android:usesCleartextTraffic="true">
+                android:label="MiniGram"
+                android:icon="@mipmap/ic_launcher"
+                android:roundIcon="@mipmap/ic_launcher_round"
+                android:usesCleartextTraffic="true">
               <activity
-                android:name=".MainActivity"
-                android:exported="true">
+                  android:name=".MainActivity"
+                  android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN" />
                   <category android:name="android.intent.category.LAUNCHER" />
@@ -125,24 +135,69 @@ jobs:
           cat << 'EOF' > android-app/app/src/main/java/com/minigram/app/MainActivity.java
           package com.minigram.app;
 
+          import android.Manifest;
           import android.app.Activity;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
           import android.os.Bundle;
+          import android.webkit.PermissionRequest;
+          import android.webkit.WebChromeClient;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
 
           public class MainActivity extends Activity {
-            @Override
-            protected void onCreate(Bundle savedInstanceState) {
-              super.onCreate(savedInstanceState);
-              WebView webView = new WebView(this);
-              WebSettings s = webView.getSettings();
-              s.setJavaScriptEnabled(true);
-              s.setDomStorageEnabled(true);
-              webView.setWebViewClient(new WebViewClient());
-              webView.loadUrl("https://minigram-server-cw5j.onrender.com");
-              setContentView(webView);
-            }
+              private static final int REQ_AUDIO = 1001;
+              private PermissionRequest pendingRequest;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                      if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                      }
+                  }
+
+                  WebView webView = new WebView(this);
+                  WebSettings s = webView.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+
+                  webView.setWebViewClient(new WebViewClient());
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public void onPermissionRequest(final PermissionRequest request) {
+                          runOnUiThread(() -> {
+                              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                                      checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                  pendingRequest = request;
+                                  requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                              } else {
+                                  request.grant(request.getResources());
+                              }
+                          });
+                      }
+                  });
+
+                  webView.loadUrl("https://minigram-server-cw5j.onrender.com");
+                  setContentView(webView);
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+                  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+                  if (requestCode == REQ_AUDIO && pendingRequest != null) {
+                      if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                          pendingRequest.grant(pendingRequest.getResources());
+                      } else {
+                          pendingRequest.deny();
+                      }
+                      pendingRequest = null;
+                  }
+              }
           }
           EOF
 
@@ -158,4 +213,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: MiniGram-debug-apk
-          path: android-app/app/build/outputs/apk/debug/*.apk
+          path: android-app/app/build/outputs/apk/debug/app-debug.apk
