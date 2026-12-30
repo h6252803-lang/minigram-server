@@ -5,98 +5,281 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MiniGram</title>
   <style>
-    body { font-family: system-ui, sans-serif; margin: 0; background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; }
-    header { padding: 12px 16px; background: #1e293b; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
-    .box { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-    input, button { padding: 10px 12px; border-radius: 8px; border: 1px solid #334155; font-size: 15px; }
-    input { background: #1e293b; color: #fff; }
-    button { background: #2563eb; color: #fff; border: none; font-weight: 600; cursor: pointer; }
-    #messages { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
-    .msg { background: #1e293b; padding: 10px 12px; border-radius: 10px; max-width: 85%; }
-    .meta { font-size: 12px; color: #94a3b8; margin-bottom: 4px; }
-    form { display: flex; gap: 8px; padding: 10px 12px; background: #1e293b; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      padding: 12px 16px;
+      background: #1e293b;
+      font-weight: 700;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .box {
+      padding: 10px 12px;
+      display: flex;
+      gap: 8px;
+      background: #111827;
+      border-bottom: 1px solid #1e293b;
+      flex-wrap: wrap;
+    }
+    input, button {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+      font-size: 14px;
+    }
+    input {
+      background: #1e293b;
+      color: #f8fafc;
+      min-width: 110px;
+      flex: 1;
+    }
+    button {
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button.rec { background: #dc2626; }
+    button.secondary { background: #334155; }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .msg {
+      background: #1e293b;
+      padding: 10px 12px;
+      border-radius: 12px;
+      max-width: 85%;
+      word-break: break-word;
+    }
+    .msg.me {
+      align-self: flex-end;
+      background: #1d4ed8;
+    }
+    .meta {
+      font-size: 11px;
+      color: #cbd5e1;
+      margin-bottom: 4px;
+    }
+    audio {
+      width: 100%;
+      max-width: 260px;
+      height: 36px;
+      margin-top: 4px;
+    }
+    form {
+      padding: 10px 12px;
+      display: flex;
+      gap: 8px;
+      background: #1e293b;
+      align-items: center;
+    }
     form input { flex: 1; }
   </style>
 </head>
 <body>
   <header>
     <span>MiniGram</span>
-    <span id="me" style="font-size:13px;color:#94a3b8;">Kirilmagan</span>
+    <span id="status" style="font-size:12px;color:#94a3b8;">Ulanmagan</span>
   </header>
 
-  <div id="loginBox" class="box">
-    <input id="phone" placeholder="+998330103809" value="+998330103809" />
-    <input id="name" placeholder="Ismingiz (ixtiyoriy)" />
-    <input id="recipient" placeholder="Kimga (masalan, +998330103809)" value="+998330103809" />
-    <button onclick="login()">Kirish</button>
+  <div class="box">
+    <input id="myPhone" placeholder="Sizning raqam" />
+    <input id="myName" placeholder="Ismingiz" />
+    <input id="peerPhone" placeholder="Suhbatdosh raqam" />
+    <button id="connectBtn" type="button">Ulash</button>
   </div>
 
-  <div id="chatBox" style="display:none; flex:1; flex-direction:column; min-height:0;">
-    <div id="messages"></div>
-    <form onsubmit="sendMsg(event)">
-      <input id="text" placeholder="Xabar yozing..." required />
-      <button type="submit">Yuborish</button>
-    </form>
-  </div>
+  <div id="messages"></div>
+
+  <form id="msgForm">
+    <input id="msgInput" placeholder="Xabar yozing..." autocomplete="off" />
+    <button id="recBtn" type="button" class="secondary">🎤</button>
+    <button type="submit">Yuborish</button>
+  </form>
 
   <script>
-    const API = "https://minigram-server-cw5j.onrender.com";
-    let state = { phone: "", name: "", recipient: "" };
+    const statusEl = document.getElementById("status");
+    const messagesEl = document.getElementById("messages");
+    const myPhoneEl = document.getElementById("myPhone");
+    const myNameEl = document.getElementById("myName");
+    const peerPhoneEl = document.getElementById("peerPhone");
+    const connectBtn = document.getElementById("connectBtn");
+    const msgForm = document.getElementById("msgForm");
+    const msgInput = document.getElementById("msgInput");
+    const recBtn = document.getElementById("recBtn");
 
-    async function login() {
-      const phone = document.getElementById("phone").value.trim();
-      const name = document.getElementById("name").value.trim() || phone;
-      const recipient = document.getElementById("recipient").value.trim() || phone;
-      if (!phone) return;
+    let ws = null;
+    let recorder = null;
+    let chunks = [];
+    let activeStream = null;
 
-      const res = await fetch(`${API}/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone })
-      });
-      if (!res.ok) return alert("Login xato: " + res.status);
+    const digits = (s) => (s || "").replace(/\D/g, "");
 
-      state = { phone, name, recipient };
-      document.getElementById("me").textContent = phone;
-      document.getElementById("loginBox").style.display = "none";
-      document.getElementById("chatBox").style.display = "flex";
-      await loadMessages();
-      setInterval(loadMessages, 3000);
+    function renderMessage(m) {
+      const me = digits(myPhoneEl.value);
+      const isMe = digits(m.from) === me;
+      const div = document.createElement("div");
+      div.className = "msg" + (isMe ? " me" : "");
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      meta.textContent = m.fromName || m.from || "User";
+      div.appendChild(meta);
+
+      if (m.text) {
+        const p = document.createElement("div");
+        p.textContent = m.text;
+        div.appendChild(p);
+      }
+      if (m.audio_url) {
+        const audio = document.createElement("audio");
+        audio.controls = true;
+        audio.preload = "metadata";
+        audio.src = m.audio_url;
+        div.appendChild(audio);
+      }
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
-    async function loadMessages() {
-      const res = await fetch(`${API}/messages?phone=${encodeURIComponent(state.phone)}`);
-      if (!res.ok) return;
-      const items = await res.json();
-      const el = document.getElementById("messages");
-      el.innerHTML = items.map(m => `
-        <div class="msg">
-          <div class="meta">${m.sender_name || m.sender || "Noma'lum"}</div>
-          <div>${m.text || ""}</div>
-        </div>
-      `).join("");
-      el.scrollTop = el.scrollHeight;
+    async function loadHistory() {
+      const me = digits(myPhoneEl.value);
+      const peer = digits(peerPhoneEl.value);
+      if (!me || !peer) return;
+      messagesEl.innerHTML = "";
+      try {
+        const res = await fetch(`/history/${me}/${peer}`);
+        if (!res.ok) return;
+        const list = await res.json();
+        list.forEach(renderMessage);
+      } catch (_) {}
     }
 
-    async function sendMsg(e) {
+    function connectWs() {
+      const me = digits(myPhoneEl.value);
+      if (!me) return alert("Raqamingizni kiriting");
+      localStorage.setItem("mg_phone", me);
+      localStorage.setItem("mg_name", myNameEl.value.trim());
+      localStorage.setItem("mg_peer", digits(peerPhoneEl.value));
+
+      if (ws) ws.close();
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/ws/${me}`);
+
+      ws.onopen = async () => {
+        statusEl.textContent = "Onlayn";
+        statusEl.style.color = "#4ade80";
+        await loadHistory();
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const data = JSON.parse(ev.data);
+          const meNum = digits(myPhoneEl.value);
+          const peerNum = digits(peerPhoneEl.value);
+          const pairOk =
+            !peerNum ||
+            (digits(data.from) === meNum && digits(data.to) === peerNum) ||
+            (digits(data.from) === peerNum && digits(data.to) === meNum);
+          if (pairOk) renderMessage(data);
+        } catch (_) {}
+      };
+      ws.onclose = () => {
+        statusEl.textContent = "Uzildi";
+        statusEl.style.color = "#f87171";
+      };
+    }
+
+    connectBtn.onclick = connectWs;
+
+    msgForm.onsubmit = (e) => {
       e.preventDefault();
-      const input = document.getElementById("text");
-      const text = input.value.trim();
-      if (!text) return;
-      input.value = "";
+      const text = msgInput.value.trim();
+      const peer = digits(peerPhoneEl.value);
+      if (!text || !peer || !ws || ws.readyState !== 1) return;
+      ws.send(JSON.stringify({
+        to: peer,
+        fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
+        text,
+        audio_url: "",
+        time: new Date().toISOString()
+      }));
+      msgInput.value = "";
+    };
 
-      await fetch(`${API}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sender: state.phone,
-          recipient: state.recipient,
-          sender_name: state.name,
-          text
-        })
-      });
-      await loadMessages();
-    }
+    recBtn.onclick = async () => {
+      const peer = digits(peerPhoneEl.value);
+      if (!peer) return alert("Avval suhbatdosh raqamini kiriting");
+
+      if (!recorder || recorder.state === "inactive") {
+        try {
+          activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          chunks = [];
+          recorder = new MediaRecorder(activeStream);
+          recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) chunks.push(e.data);
+          };
+          recorder.onstop = async () => {
+            const mime = recorder.mimeType || "audio/webm";
+            const ext = mime.includes("mp4") ? "m4a" : "webm";
+            const blob = new Blob(chunks, { type: mime });
+            if (activeStream) {
+              activeStream.getTracks().forEach((t) => t.stop());
+              activeStream = null;
+            }
+            if (!blob.size) return;
+
+            const fd = new FormData();
+            fd.append("file", blob, `voice.${ext}`);
+            statusEl.textContent = "Yuklanmoqda...";
+            try {
+              const res = await fetch("/upload-audio", { method: "POST", body: fd });
+              const data = await res.json();
+              if (data.ok && data.url && ws && ws.readyState === 1) {
+                ws.send(JSON.stringify({
+                  to: peer,
+                  fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
+                  text: "",
+                  audio_url: data.url,
+                  time: new Date().toISOString()
+                }));
+              }
+            } finally {
+              statusEl.textContent = ws && ws.readyState === 1 ? "Onlayn" : "Uzildi";
+            }
+          };
+          recorder.start();
+          recBtn.textContent = "⏹";
+          recBtn.classList.add("rec");
+        } catch (err) {
+          alert("Mikrofon ruxsati berilmadi yoki qo‘llab-quvvatlanmaydi.");
+        }
+      } else {
+        recorder.stop();
+        recBtn.textContent = "🎤";
+        recBtn.classList.remove("rec");
+      }
+    };
+
+    myPhoneEl.value = localStorage.getItem("mg_phone") || "";
+    myNameEl.value = localStorage.getItem("mg_name") || "";
+    peerPhoneEl.value = localStorage.getItem("mg_peer") || "";
+    if (myPhoneEl.value) connectWs();
   </script>
 </body>
 </html>
