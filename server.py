@@ -3,9 +3,9 @@ import sqlite3
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Set
+from typing import Dict, List, Set
 
-from fastapi import Body, FastAPI, File, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,16 +34,19 @@ conn.execute(
         sender_name TEXT,
         text TEXT,
         audio_url TEXT,
+        status TEXT DEFAULT 'sent',
         created_at TEXT
     )
     """
 )
 conn.commit()
 
-# Eski jadvalda audio_url bo'lmasa, xavfsiz qo'shib qo'yamiz
 cols = [r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()]
 if "audio_url" not in cols:
     conn.execute("ALTER TABLE messages ADD COLUMN audio_url TEXT")
+    conn.commit()
+if "status" not in cols:
+    conn.execute("ALTER TABLE messages ADD COLUMN status TEXT DEFAULT 'sent'")
     conn.commit()
 
 rooms: Dict[str, Set[WebSocket]] = {}
@@ -51,6 +54,15 @@ rooms: Dict[str, Set[WebSocket]] = {}
 
 def digits(phone: str) -> str:
     return "".join(ch for ch in phone if ch.isdigit())
+
+
+async def send_to_phone(target: str, payload: dict):
+    raw = json.dumps(payload)
+    for sock in list(rooms.get(target, set())):
+        try:
+            await sock.send_text(raw)
+        except Exception:
+            rooms[target].discard(sock)
 
 
 @app.get("/")
@@ -80,7 +92,7 @@ def get_history(my_phone: str, peer_phone: str):
     cur = conn.cursor()
     rows = cur.execute(
         """
-        SELECT sender, recipient, sender_name, text, COALESCE(audio_url, ''), created_at
+        SELECT id, sender, recipient, sender_name, text, COALESCE(audio_url, ''), COALESCE(status, 'sent'), created_at
         FROM messages
         WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
         ORDER BY id ASC
@@ -90,12 +102,14 @@ def get_history(my_phone: str, peer_phone: str):
     ).fetchall()
     return [
         {
-            "from": r[0],
-            "to": r[1],
-            "fromName": r[2],
-            "text": r[3],
-            "audio_url": r[4],
-            "time": r[5],
+            "id": r[0],
+            "from": r[1],
+            "to": r[2],
+            "fromName": r[3],
+            "text": r[4],
+            "audio_url": r[5],
+            "status": r[6],
+            "time": r[7],
         }
         for r in rows
     ]
@@ -110,6 +124,39 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
         while True:
             raw = await websocket.receive_text()
             data = json.loads(raw)
+            msg_type = data.get("type", "message")
+
+            # 1) O'qildi belgisi (✓✓ ko'k)
+            if msg_type == "read":
+                peer = digits(str(data.get("peer", "")))
+                msg_ids: List[int] = [int(x) for x in data.get("ids", []) if str(x).isdigit()]
+                cur = conn.cursor()
+                if msg_ids:
+                    placeholders = ",".join("?" for _ in msg_ids)
+                    cur.execute(
+                        f"""
+                        UPDATE messages
+                        SET status = 'read'
+                        WHERE sender = ? AND recipient = ? AND id IN ({placeholders})
+                        """,
+                        (peer, me, *msg_ids),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        UPDATE messages
+                        SET status = 'read'
+                        WHERE sender = ? AND recipient = ? AND status != 'read'
+                        """,
+                        (peer, me),
+                    )
+                conn.commit()
+                payload = {"type": "status", "status": "read", "by": me, "ids": msg_ids}
+                await send_to_phone(peer, payload)
+                await send_to_phone(me, payload)
+                continue
+
+            # 2) Oddiy / ovozli xabar
             to_phone = digits(str(data.get("to", "")))
             now = data.get("time") or datetime.utcnow().isoformat()
             sender_name = str(data.get("fromName", me))
@@ -118,31 +165,31 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
             if not text and not audio_url:
                 continue
 
+            initial_status = "delivered" if rooms.get(to_phone) else "sent"
+
             cur = conn.cursor()
             cur.execute(
                 """
-                INSERT INTO messages (sender, recipient, sender_name, text, audio_url, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (sender, recipient, sender_name, text, audio_url, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (me, to_phone, sender_name, text, audio_url, now),
+                (me, to_phone, sender_name, text, audio_url, initial_status, now),
             )
             conn.commit()
+            msg_id = cur.lastrowid
 
-            payload = json.dumps(
-                {
-                    "from": me,
-                    "fromName": sender_name,
-                    "to": to_phone,
-                    "text": text,
-                    "audio_url": audio_url,
-                    "time": now,
-                }
-            )
-            for target in (to_phone, me):
-                for sock in list(rooms.get(target, set())):
-                    try:
-                        await sock.send_text(payload)
-                    except Exception:
-                        rooms[target].discard(sock)
+            payload = {
+                "type": "message",
+                "id": msg_id,
+                "from": me,
+                "fromName": sender_name,
+                "to": to_phone,
+                "text": text,
+                "audio_url": audio_url,
+                "status": initial_status,
+                "time": now,
+            }
+            await send_to_phone(to_phone, payload)
+            await send_to_phone(me, payload)
     except WebSocketDisconnect:
         rooms.get(me, set()).discard(websocket)
