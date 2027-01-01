@@ -75,7 +75,19 @@
       font-size: 11px;
       color: #cbd5e1;
       margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
     }
+    .status-tick {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: -1px;
+      color: #cbd5e1;
+    }
+    .status-tick[data-status="sent"] { opacity: 0.75; }
+    .status-tick[data-status="delivered"] { opacity: 0.95; }
+    .status-tick[data-status="read"] { color: #38bdf8; opacity: 1; }
     audio {
       width: 100%;
       max-width: 260px;
@@ -128,18 +140,63 @@
     let recorder = null;
     let chunks = [];
     let activeStream = null;
+    const renderedIds = new Set();
 
     const digits = (s) => (s || "").replace(/\D/g, "");
 
+    function tickText(st) {
+      if (st === "read" || st === "delivered") return "✓✓";
+      return "✓";
+    }
+
+    function applyStatusToMsg(id, st) {
+      if (!id) return;
+      const el = messagesEl.querySelector(`.msg[data-msg-id="${id}"] .status-tick`);
+      if (!el) return;
+      el.dataset.status = st;
+      el.textContent = tickText(st);
+    }
+
+    function sendReadReceipt(ids) {
+      const peer = digits(peerPhoneEl.value);
+      if (!peer || !ws || ws.readyState !== 1) return;
+      ws.send(JSON.stringify({
+        type: "read",
+        peer,
+        ids: Array.isArray(ids) ? ids : []
+      }));
+    }
+
     function renderMessage(m) {
+      const msgId = m.id != null ? String(m.id) : "";
+      if (msgId && renderedIds.has(msgId)) {
+        if (m.status) applyStatusToMsg(msgId, m.status);
+        return;
+      }
+      if (msgId) renderedIds.add(msgId);
+
       const me = digits(myPhoneEl.value);
       const isMe = digits(m.from) === me;
       const div = document.createElement("div");
       div.className = "msg" + (isMe ? " me" : "");
+      if (msgId) div.dataset.msgId = msgId;
 
       const meta = document.createElement("div");
       meta.className = "meta";
-      meta.textContent = m.fromName || m.from || "User";
+
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = m.fromName || m.from || "User";
+      meta.appendChild(nameSpan);
+
+      if (isMe) {
+        const st = m.status || "sent";
+        const tick = document.createElement("span");
+        tick.className = "status-tick";
+        tick.dataset.status = st;
+        tick.textContent = tickText(st);
+        meta.appendChild(tick);
+      }
+
       div.appendChild(meta);
 
       if (m.text) {
@@ -163,11 +220,21 @@
       const peer = digits(peerPhoneEl.value);
       if (!me || !peer) return;
       messagesEl.innerHTML = "";
+      renderedIds.clear();
       try {
         const res = await fetch(`/history/${me}/${peer}`);
         if (!res.ok) return;
         const list = await res.json();
-        list.forEach(renderMessage);
+        const unreadFromPeer = [];
+        list.forEach((m) => {
+          renderMessage(m);
+          if (digits(m.from) === peer && m.status !== "read" && m.id != null) {
+            unreadFromPeer.push(m.id);
+          }
+        });
+        if (unreadFromPeer.length > 0) {
+          sendReadReceipt(unreadFromPeer);
+        }
       } catch (_) {}
     }
 
@@ -192,11 +259,30 @@
           const data = JSON.parse(ev.data);
           const meNum = digits(myPhoneEl.value);
           const peerNum = digits(peerPhoneEl.value);
+
+          if (data.type === "status") {
+            const ids = Array.isArray(data.ids) ? data.ids : [];
+            if (ids.length > 0) {
+              ids.forEach((id) => applyStatusToMsg(String(id), data.status || "read"));
+            } else {
+              messagesEl.querySelectorAll(".msg.me .status-tick").forEach((el) => {
+                el.dataset.status = data.status || "read";
+                el.textContent = tickText(data.status || "read");
+              });
+            }
+            return;
+          }
+
           const pairOk =
             !peerNum ||
             (digits(data.from) === meNum && digits(data.to) === peerNum) ||
             (digits(data.from) === peerNum && digits(data.to) === meNum);
-          if (pairOk) renderMessage(data);
+          if (pairOk) {
+            renderMessage(data);
+            if (digits(data.from) === peerNum && data.id != null) {
+              sendReadReceipt([data.id]);
+            }
+          }
         } catch (_) {}
       };
       ws.onclose = () => {
