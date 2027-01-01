@@ -88,6 +88,21 @@
     .status-tick[data-status="sent"] { opacity: 0.75; }
     .status-tick[data-status="delivered"] { opacity: 0.95; }
     .status-tick[data-status="read"] { color: #38bdf8; opacity: 1; }
+    .media-img {
+      display: block;
+      max-width: 260px;
+      width: 100%;
+      border-radius: 10px;
+      margin-top: 4px;
+    }
+    .media-video {
+      display: block;
+      max-width: 280px;
+      width: 100%;
+      border-radius: 10px;
+      margin-top: 4px;
+      background: #000;
+    }
     audio {
       width: 100%;
       max-width: 260px;
@@ -120,6 +135,8 @@
   <div id="messages"></div>
 
   <form id="msgForm">
+    <input id="mediaInput" type="file" accept="image/*,video/*" hidden />
+    <button id="attachBtn" type="button" class="secondary" title="Rasm yoki video">📎</button>
     <input id="msgInput" placeholder="Xabar yozing..." autocomplete="off" />
     <button id="recBtn" type="button" class="secondary">🎤</button>
     <button type="submit">Yuborish</button>
@@ -133,6 +150,8 @@
     const peerPhoneEl = document.getElementById("peerPhone");
     const connectBtn = document.getElementById("connectBtn");
     const msgForm = document.getElementById("msgForm");
+    const mediaInput = document.getElementById("mediaInput");
+    const attachBtn = document.getElementById("attachBtn");
     const msgInput = document.getElementById("msgInput");
     const recBtn = document.getElementById("recBtn");
 
@@ -203,6 +222,24 @@
         const p = document.createElement("div");
         p.textContent = m.text;
         div.appendChild(p);
+      }
+      if (m.media_url) {
+        if (m.media_type === "video") {
+          const video = document.createElement("video");
+          video.className = "media-video";
+          video.controls = true;
+          video.playsInline = true;
+          video.preload = "metadata";
+          video.src = m.media_url;
+          div.appendChild(video);
+        } else {
+          const img = document.createElement("img");
+          img.className = "media-img";
+          img.loading = "lazy";
+          img.src = m.media_url;
+          img.alt = "Rasm";
+          div.appendChild(img);
+        }
       }
       if (m.audio_url) {
         const audio = document.createElement("audio");
@@ -293,6 +330,45 @@
 
     connectBtn.onclick = connectWs;
 
+    attachBtn.onclick = () => {
+      const peer = digits(peerPhoneEl.value);
+      if (!peer) return alert("Avval suhbatdosh raqamini kiriting");
+      mediaInput.click();
+    };
+
+    mediaInput.onchange = async () => {
+      const file = mediaInput.files && mediaInput.files[0];
+      mediaInput.value = "";
+      const peer = digits(peerPhoneEl.value);
+      if (!file || !peer || !ws || ws.readyState !== 1) return;
+
+      const fd = new FormData();
+      fd.append("file", file);
+      statusEl.textContent = "Fayl yuklanmoqda...";
+      try {
+        const res = await fetch("/upload-media", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok || !data.ok || !data.url) {
+          alert(data.detail || "Fayl yuklanmadi");
+          return;
+        }
+        ws.send(JSON.stringify({
+          to: peer,
+          fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
+          text: msgInput.value.trim(),
+          audio_url: "",
+          media_url: data.url,
+          media_type: data.media_type || (file.type.startsWith("video/") ? "video" : "image"),
+          time: new Date().toISOString()
+        }));
+        msgInput.value = "";
+      } catch (_) {
+        alert("Fayl yuklashda xatolik yuz berdi");
+      } finally {
+        statusEl.textContent = ws && ws.readyState === 1 ? "Onlayn" : "Uzildi";
+      }
+    };
+
     msgForm.onsubmit = (e) => {
       e.preventDefault();
       const text = msgInput.value.trim();
@@ -303,6 +379,8 @@
         fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
         text,
         audio_url: "",
+        media_url: "",
+        media_type: "",
         time: new Date().toISOString()
       }));
       msgInput.value = "";
@@ -342,6 +420,8 @@
                   fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
                   text: "",
                   audio_url: data.url,
+                  media_url: "",
+                  media_type: "",
                   time: new Date().toISOString()
                 }));
               }
