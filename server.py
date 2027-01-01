@@ -5,7 +5,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Set
 
-from fastapi import FastAPI, File, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -14,6 +14,14 @@ BASE_DIR = Path(__file__).resolve().parent
 INDEX_FILE = BASE_DIR / "index.html"
 UPLOAD_DIR = BASE_DIR / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024   # 10 MB
+MAX_VIDEO_BYTES = 30 * 1024 * 1024   # 30 MB
+MAX_AUDIO_BYTES = 15 * 1024 * 1024   # 15 MB
+
+ALLOWED_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
+ALLOWED_VIDEO_EXT = {".mp4", ".webm", ".mov", ".m4v", ".3gp"}
+ALLOWED_AUDIO_EXT = {".webm", ".m4a", ".mp3", ".ogg", ".wav"}
 
 app = FastAPI()
 app.add_middleware(
@@ -34,6 +42,8 @@ conn.execute(
         sender_name TEXT,
         text TEXT,
         audio_url TEXT,
+        media_url TEXT,
+        media_type TEXT,
         status TEXT DEFAULT 'sent',
         created_at TEXT
     )
@@ -44,6 +54,12 @@ conn.commit()
 cols = [r[1] for r in conn.execute("PRAGMA table_info(messages)").fetchall()]
 if "audio_url" not in cols:
     conn.execute("ALTER TABLE messages ADD COLUMN audio_url TEXT")
+    conn.commit()
+if "media_url" not in cols:
+    conn.execute("ALTER TABLE messages ADD COLUMN media_url TEXT")
+    conn.commit()
+if "media_type" not in cols:
+    conn.execute("ALTER TABLE messages ADD COLUMN media_type TEXT")
     conn.commit()
 if "status" not in cols:
     conn.execute("ALTER TABLE messages ADD COLUMN status TEXT DEFAULT 'sent'")
@@ -79,11 +95,45 @@ def health():
 
 @app.post("/upload-audio")
 async def upload_audio(file: UploadFile = File(...)):
-    ext = Path(file.filename or "voice.webm").suffix or ".webm"
+    ext = (Path(file.filename or "voice.webm").suffix or ".webm").lower()
+    if ext not in ALLOWED_AUDIO_EXT:
+        ext = ".webm"
+    data = await file.read()
+    if len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Audio fayl juda katta")
     filename = f"{uuid.uuid4().hex}{ext}"
-    out_path = UPLOAD_DIR / filename
-    out_path.write_bytes(await file.read())
+    (UPLOAD_DIR / filename).write_bytes(data)
     return {"ok": True, "url": f"/uploads/{filename}"}
+
+
+@app.post("/upload-media")
+async def upload_media(file: UploadFile = File(...)):
+    content_type = (file.content_type or "").lower()
+    ext = (Path(file.filename or "").suffix or "").lower()
+
+    if content_type.startswith("image/") or ext in ALLOWED_IMAGE_EXT:
+        media_type = "image"
+        max_bytes = MAX_IMAGE_BYTES
+        if ext not in ALLOWED_IMAGE_EXT:
+            ext = ".jpg"
+    elif content_type.startswith("video/") or ext in ALLOWED_VIDEO_EXT:
+        media_type = "video"
+        max_bytes = MAX_VIDEO_BYTES
+        if ext not in ALLOWED_VIDEO_EXT:
+            ext = ".mp4"
+    else:
+        raise HTTPException(status_code=400, detail="Faqat rasm yoki video yuklash mumkin")
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="Fayl bo'sh")
+    if len(data) > max_bytes:
+        limit_mb = max_bytes // (1024 * 1024)
+        raise HTTPException(status_code=413, detail=f"Fayl hajmi {limit_mb} MB dan oshmasin")
+
+    filename = f"{uuid.uuid4().hex}{ext}"
+    (UPLOAD_DIR / filename).write_bytes(data)
+    return {"ok": True, "url": f"/uploads/{filename}", "media_type": media_type}
 
 
 @app.get("/history/{my_phone}/{peer_phone}")
@@ -92,7 +142,13 @@ def get_history(my_phone: str, peer_phone: str):
     cur = conn.cursor()
     rows = cur.execute(
         """
-        SELECT id, sender, recipient, sender_name, text, COALESCE(audio_url, ''), COALESCE(status, 'sent'), created_at
+        SELECT
+            id, sender, recipient, sender_name, text,
+            COALESCE(audio_url, ''),
+            COALESCE(media_url, ''),
+            COALESCE(media_type, ''),
+            COALESCE(status, 'sent'),
+            created_at
         FROM messages
         WHERE (sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?)
         ORDER BY id ASC
@@ -108,8 +164,10 @@ def get_history(my_phone: str, peer_phone: str):
             "fromName": r[3],
             "text": r[4],
             "audio_url": r[5],
-            "status": r[6],
-            "time": r[7],
+            "media_url": r[6],
+            "media_type": r[7],
+            "status": r[8],
+            "time": r[9],
         }
         for r in rows
     ]
@@ -126,7 +184,6 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
             data = json.loads(raw)
             msg_type = data.get("type", "message")
 
-            # 1) O'qildi belgisi (✓✓ ko'k)
             if msg_type == "read":
                 peer = digits(str(data.get("peer", "")))
                 msg_ids: List[int] = [int(x) for x in data.get("ids", []) if str(x).isdigit()]
@@ -156,13 +213,15 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
                 await send_to_phone(me, payload)
                 continue
 
-            # 2) Oddiy / ovozli xabar
             to_phone = digits(str(data.get("to", "")))
             now = data.get("time") or datetime.utcnow().isoformat()
             sender_name = str(data.get("fromName", me))
             text = str(data.get("text", "")).strip()
             audio_url = str(data.get("audio_url", "")).strip()
-            if not text and not audio_url:
+            media_url = str(data.get("media_url", "")).strip()
+            media_type = str(data.get("media_type", "")).strip()
+
+            if not text and not audio_url and not media_url:
                 continue
 
             initial_status = "delivered" if rooms.get(to_phone) else "sent"
@@ -170,10 +229,12 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
             cur = conn.cursor()
             cur.execute(
                 """
-                INSERT INTO messages (sender, recipient, sender_name, text, audio_url, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (
+                    sender, recipient, sender_name, text, audio_url, media_url, media_type, status, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (me, to_phone, sender_name, text, audio_url, initial_status, now),
+                (me, to_phone, sender_name, text, audio_url, media_url, media_type, initial_status, now),
             )
             conn.commit()
             msg_id = cur.lastrowid
@@ -186,6 +247,8 @@ async def ws_endpoint(websocket: WebSocket, phone: str):
                 "to": to_phone,
                 "text": text,
                 "audio_url": audio_url,
+                "media_url": media_url,
+                "media_type": media_type,
                 "status": initial_status,
                 "time": now,
             }
