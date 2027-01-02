@@ -52,6 +52,7 @@
     }
     button.rec { background: #dc2626; }
     button.secondary { background: #334155; }
+    button.danger { background: #dc2626; }
     #messages {
       flex: 1;
       overflow-y: auto;
@@ -66,10 +67,15 @@
       border-radius: 12px;
       max-width: 85%;
       word-break: break-word;
+      transition: transform 0.12s ease, outline 0.12s ease;
     }
     .msg.me {
       align-self: flex-end;
       background: #1d4ed8;
+    }
+    .msg.selected {
+      outline: 2px solid #38bdf8;
+      transform: scale(0.98);
     }
     .meta {
       font-size: 11px;
@@ -77,7 +83,8 @@
       margin-bottom: 4px;
       display: flex;
       justify-content: space-between;
-      gap: 8px;
+      align-items: center;
+      gap: 6px;
     }
     .status-tick {
       font-size: 12px;
@@ -88,6 +95,20 @@
     .status-tick[data-status="sent"] { opacity: 0.75; }
     .status-tick[data-status="delivered"] { opacity: 0.95; }
     .status-tick[data-status="read"] { color: #38bdf8; opacity: 1; }
+    .msg-menu-btn {
+      background: transparent;
+      border: none;
+      color: #cbd5e1;
+      font-size: 18px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0 4px;
+      margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .msg-menu-btn:active { color: #fff; }
     .media-img {
       display: block;
       max-width: 260px;
@@ -96,13 +117,24 @@
       margin-top: 4px;
       cursor: zoom-in;
     }
+    .video-wrap {
+      position: relative;
+      max-width: 280px;
+      margin-top: 4px;
+    }
     .media-video {
       display: block;
-      max-width: 280px;
       width: 100%;
       border-radius: 10px;
-      margin-top: 4px;
       background: #000;
+    }
+    .expand-video-btn {
+      margin-top: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      border-radius: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid #475569;
     }
     audio {
       width: 100%;
@@ -119,11 +151,11 @@
     }
     form input { flex: 1; }
 
-    /* Fullscreen Image Viewer (Zoom) */
+    /* Fullscreen Viewer (Image + Video) */
     #viewerModal {
       position: fixed;
       inset: 0;
-      background: rgba(2, 6, 23, 0.96);
+      background: rgba(2, 6, 23, 0.97);
       display: none;
       flex-direction: column;
       z-index: 9999;
@@ -135,7 +167,7 @@
       justify-content: space-between;
       align-items: center;
       padding: 12px 14px;
-      background: rgba(15, 23, 42, 0.85);
+      background: rgba(15, 23, 42, 0.9);
       gap: 8px;
     }
     .viewer-controls {
@@ -150,6 +182,7 @@
       align-items: center;
       justify-content: center;
       position: relative;
+      padding: 12px;
     }
     #viewerImg {
       max-width: 100%;
@@ -158,6 +191,41 @@
       -webkit-user-drag: none;
       transform-origin: center center;
       transition: transform 0.06s ease-out;
+      display: none;
+    }
+    #viewerVideo {
+      width: 100%;
+      max-height: 85dvh;
+      border-radius: 12px;
+      background: #000;
+      display: none;
+    }
+
+    /* Action Sheet */
+    #actionBackdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.6);
+      display: none;
+      align-items: flex-end;
+      z-index: 10000;
+    }
+    #actionBackdrop.open { display: flex; }
+    .action-sheet {
+      width: 100%;
+      background: #1e293b;
+      border-top-left-radius: 18px;
+      border-top-right-radius: 18px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .action-title {
+      font-size: 13px;
+      color: #94a3b8;
+      text-align: center;
+      margin-bottom: 4px;
     }
   </style>
 </head>
@@ -184,10 +252,12 @@
     <button type="submit">Yuborish</button>
   </form>
 
+  <!-- Fullscreen Viewer -->
   <div id="viewerModal" aria-hidden="true">
     <div class="viewer-top">
       <span id="zoomLabel" style="font-size:13px;color:#cbd5e1;">100%</span>
       <div class="viewer-controls">
+        <button id="viewerDownloadBtn" type="button" class="secondary">Yuklab olish</button>
         <button id="zoomOutBtn" type="button" class="secondary">-</button>
         <button id="zoomResetBtn" type="button" class="secondary">1x</button>
         <button id="zoomInBtn" type="button" class="secondary">+</button>
@@ -196,6 +266,17 @@
     </div>
     <div class="viewer-stage" id="viewerStage">
       <img id="viewerImg" alt="Ko‘rish" />
+      <video id="viewerVideo" controls playsinline></video>
+    </div>
+  </div>
+
+  <!-- Action Sheet -->
+  <div id="actionBackdrop">
+    <div class="action-sheet">
+      <div class="action-title" id="actionTitle">Xabar amallari</div>
+      <button id="sheetDownloadBtn" type="button" class="secondary" style="display:none;">Yuklab olish</button>
+      <button id="sheetDeleteBtn" type="button" class="danger">O‘chirish</button>
+      <button id="sheetCancelBtn" type="button" class="secondary">Bekor qilish</button>
     </div>
   </div>
 
@@ -215,11 +296,19 @@
     const viewerModal = document.getElementById("viewerModal");
     const viewerStage = document.getElementById("viewerStage");
     const viewerImg = document.getElementById("viewerImg");
+    const viewerVideo = document.getElementById("viewerVideo");
+    const viewerDownloadBtn = document.getElementById("viewerDownloadBtn");
     const zoomLabel = document.getElementById("zoomLabel");
     const zoomInBtn = document.getElementById("zoomInBtn");
     const zoomOutBtn = document.getElementById("zoomOutBtn");
     const zoomResetBtn = document.getElementById("zoomResetBtn");
     const closeViewerBtn = document.getElementById("closeViewerBtn");
+
+    const actionBackdrop = document.getElementById("actionBackdrop");
+    const actionTitle = document.getElementById("actionTitle");
+    const sheetDownloadBtn = document.getElementById("sheetDownloadBtn");
+    const sheetDeleteBtn = document.getElementById("sheetDeleteBtn");
+    const sheetCancelBtn = document.getElementById("sheetCancelBtn");
 
     let ws = null;
     let recorder = null;
@@ -227,53 +316,92 @@
     let activeStream = null;
     const renderedIds = new Set();
 
-    // Viewer zoom/pan state
-    let scale = 1;
-    let panX = 0;
-    let panY = 0;
-    let dragStartX = 0;
-    let dragStartY = 0;
-    let isDragging = false;
-    let pinchStartDist = 0;
-    let pinchStartScale = 1;
-    let lastTap = 0;
+    let viewerMode = "image";
+    let viewerUrl = "";
+    let scale = 1, panX = 0, panY = 0;
+    let dragStartX = 0, dragStartY = 0, isDragging = false;
+    let pinchStartDist = 0, pinchStartScale = 1, lastTap = 0;
+    let selectedMsg = null;
+
+    const digits = (s) => (s || "").replace(/\D/g, "");
 
     function updateViewerTransform() {
       viewerImg.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
       zoomLabel.textContent = `${Math.round(scale * 100)}%`;
     }
 
-    function openViewer(src) {
-      scale = 1;
-      panX = 0;
-      panY = 0;
+    function openImageViewer(src) {
+      viewerMode = "image";
+      viewerUrl = src;
+      scale = 1; panX = 0; panY = 0;
+      viewerVideo.pause();
+      viewerVideo.style.display = "none";
+      viewerImg.style.display = "block";
       viewerImg.src = src;
+      zoomInBtn.style.display = "";
+      zoomOutBtn.style.display = "";
+      zoomResetBtn.style.display = "";
       updateViewerTransform();
       viewerModal.classList.add("open");
-      viewerModal.setAttribute("aria-hidden", "false");
+    }
+
+    function openVideoViewer(src) {
+      viewerMode = "video";
+      viewerUrl = src;
+      viewerImg.style.display = "none";
+      viewerImg.src = "";
+      viewerVideo.style.display = "block";
+      viewerVideo.src = src;
+      viewerVideo.play().catch(() => {});
+      zoomInBtn.style.display = "none";
+      zoomOutBtn.style.display = "none";
+      zoomResetBtn.style.display = "none";
+      zoomLabel.textContent = "Video";
+      viewerModal.classList.add("open");
     }
 
     function closeViewer() {
       viewerModal.classList.remove("open");
-      viewerModal.setAttribute("aria-hidden", "true");
+      viewerVideo.pause();
+      viewerVideo.src = "";
       viewerImg.src = "";
+      viewerUrl = "";
     }
 
     function setZoom(nextScale) {
+      if (viewerMode !== "image") return;
       scale = Math.max(1, Math.min(4, nextScale));
-      if (scale === 1) {
-        panX = 0;
-        panY = 0;
-      }
+      if (scale === 1) { panX = 0; panY = 0; }
       updateViewerTransform();
+    }
+
+    async function downloadFile(url, fallbackName = "minigram-media") {
+      if (!url) return;
+      try {
+        const res = await fetch(url);
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        const ext = (blob.type.split("/")[1] || "bin").split(";")[0];
+        a.href = blobUrl;
+        a.download = `${fallbackName}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      } catch (_) {
+        window.open(url, "_blank");
+      }
     }
 
     zoomInBtn.onclick = () => setZoom(scale + 0.5);
     zoomOutBtn.onclick = () => setZoom(scale - 0.5);
     zoomResetBtn.onclick = () => setZoom(1);
     closeViewerBtn.onclick = closeViewer;
+    viewerDownloadBtn.onclick = () => downloadFile(viewerUrl, viewerMode === "video" ? "video" : "rasm");
 
     viewerStage.addEventListener("touchstart", (e) => {
+      if (viewerMode !== "image") return;
       if (e.touches.length === 2) {
         isDragging = false;
         const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -282,9 +410,7 @@
         pinchStartScale = scale;
       } else if (e.touches.length === 1) {
         const now = Date.now();
-        if (now - lastTap < 280) {
-          setZoom(scale > 1 ? 1 : 2.2);
-        }
+        if (now - lastTap < 280) setZoom(scale > 1 ? 1 : 2.2);
         lastTap = now;
         if (scale > 1) {
           isDragging = true;
@@ -295,12 +421,12 @@
     }, { passive: true });
 
     viewerStage.addEventListener("touchmove", (e) => {
+      if (viewerMode !== "image") return;
       if (e.touches.length === 2 && pinchStartDist > 0) {
         e.preventDefault();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
-        const dist = Math.hypot(dx, dy);
-        setZoom(pinchStartScale * (dist / pinchStartDist));
+        setZoom(pinchStartScale * (Math.hypot(dx, dy) / pinchStartDist));
       } else if (e.touches.length === 1 && isDragging && scale > 1) {
         e.preventDefault();
         panX = e.touches[0].clientX - dragStartX;
@@ -314,7 +440,55 @@
       if (e.touches.length === 0) isDragging = false;
     });
 
-    const digits = (s) => (s || "").replace(/\D/g, "");
+    function openActionSheet(msgEl, meta) {
+      selectedMsg = { el: msgEl, ...meta };
+      messagesEl.querySelectorAll(".msg.selected").forEach((n) => n.classList.remove("selected"));
+      msgEl.classList.add("selected");
+
+      const canDownload = Boolean(meta.mediaUrl);
+      sheetDownloadBtn.style.display = canDownload ? "" : "none";
+      actionTitle.textContent =
+        meta.mediaType === "video" ? "Video amallari" :
+        meta.mediaType === "image" ? "Rasm amallari" :
+        meta.hasAudio ? "Ovozli xabar" : "Xabar";
+      actionBackdrop.classList.add("open");
+    }
+
+    function closeActionSheet() {
+      actionBackdrop.classList.remove("open");
+      if (selectedMsg && selectedMsg.el) selectedMsg.el.classList.remove("selected");
+      selectedMsg = null;
+    }
+
+    sheetCancelBtn.onclick = closeActionSheet;
+    actionBackdrop.addEventListener("click", (e) => {
+      if (e.target === actionBackdrop) closeActionSheet();
+    });
+
+    sheetDownloadBtn.onclick = async () => {
+      if (!selectedMsg || !selectedMsg.mediaUrl) return;
+      const url = selectedMsg.mediaUrl;
+      const type = selectedMsg.mediaType;
+      closeActionSheet();
+      await downloadFile(url, type === "video" ? "video" : "rasm");
+    };
+
+    sheetDeleteBtn.onclick = async () => {
+      if (!selectedMsg) return;
+      const { el, id } = selectedMsg;
+      const me = digits(myPhoneEl.value);
+      closeActionSheet();
+
+      if (id) {
+        try {
+          await fetch(`/messages/${encodeURIComponent(id)}?phone=${encodeURIComponent(me)}`, {
+            method: "DELETE"
+          });
+        } catch (_) {}
+        renderedIds.delete(String(id));
+      }
+      el.remove();
+    };
 
     function tickText(st) {
       if (st === "read" || st === "delivered") return "✓✓";
@@ -332,11 +506,7 @@
     function sendReadReceipt(ids) {
       const peer = digits(peerPhoneEl.value);
       if (!peer || !ws || ws.readyState !== 1) return;
-      ws.send(JSON.stringify({
-        type: "read",
-        peer,
-        ids: Array.isArray(ids) ? ids : []
-      }));
+      ws.send(JSON.stringify({ type: "read", peer, ids: Array.isArray(ids) ? ids : [] }));
     }
 
     function renderMessage(m) {
@@ -369,6 +539,20 @@
         meta.appendChild(tick);
       }
 
+      const menuBtn = document.createElement("button");
+      menuBtn.className = "msg-menu-btn";
+      menuBtn.innerHTML = "&#8942;";
+      menuBtn.onclick = (e) => {
+        e.stopPropagation();
+        openActionSheet(div, {
+          id: msgId,
+          mediaUrl: m.media_url || "",
+          mediaType: m.media_type || (m.media_url ? "image" : ""),
+          hasAudio: Boolean(m.audio_url)
+        });
+      };
+      meta.appendChild(menuBtn);
+
       div.appendChild(meta);
 
       if (m.text) {
@@ -378,20 +562,38 @@
       }
       if (m.media_url) {
         if (m.media_type === "video") {
+          const wrap = document.createElement("div");
+          wrap.className = "video-wrap";
+
           const video = document.createElement("video");
           video.className = "media-video";
           video.controls = true;
           video.playsInline = true;
           video.preload = "metadata";
           video.src = m.media_url;
-          div.appendChild(video);
+          wrap.appendChild(video);
+
+          const openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "expand-video-btn";
+          openBtn.textContent = "⛶ Katta ekranda ochish";
+          openBtn.onclick = (e) => {
+            e.stopPropagation();
+            openVideoViewer(m.media_url);
+          };
+          wrap.appendChild(openBtn);
+
+          div.appendChild(wrap);
         } else {
           const img = document.createElement("img");
           img.className = "media-img";
           img.loading = "lazy";
           img.src = m.media_url;
           img.alt = "Rasm";
-          img.onclick = () => openViewer(m.media_url);
+          img.onclick = (e) => {
+            e.stopPropagation();
+            openImageViewer(m.media_url);
+          };
           div.appendChild(img);
         }
       }
@@ -402,6 +604,7 @@
         audio.src = m.audio_url;
         div.appendChild(audio);
       }
+
       messagesEl.appendChild(div);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
@@ -423,9 +626,7 @@
             unreadFromPeer.push(m.id);
           }
         });
-        if (unreadFromPeer.length > 0) {
-          sendReadReceipt(unreadFromPeer);
-        }
+        if (unreadFromPeer.length > 0) sendReadReceipt(unreadFromPeer);
       } catch (_) {}
     }
 
@@ -440,174 +641,4 @@
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/ws/${me}`);
 
-      ws.onopen = async () => {
-        statusEl.textContent = "Onlayn";
-        statusEl.style.color = "#4ade80";
-        await loadHistory();
-      };
-      ws.onmessage = (ev) => {
-        try {
-          const data = JSON.parse(ev.data);
-          const meNum = digits(myPhoneEl.value);
-          const peerNum = digits(peerPhoneEl.value);
-
-          if (data.type === "status") {
-            const ids = Array.isArray(data.ids) ? data.ids : [];
-            if (ids.length > 0) {
-              ids.forEach((id) => applyStatusToMsg(String(id), data.status || "read"));
-            } else {
-              messagesEl.querySelectorAll(".msg.me .status-tick").forEach((el) => {
-                el.dataset.status = data.status || "read";
-                el.textContent = tickText(data.status || "read");
-              });
-            }
-            return;
-          }
-
-          const pairOk =
-            !peerNum ||
-            (digits(data.from) === meNum && digits(data.to) === peerNum) ||
-            (digits(data.from) === peerNum && digits(data.to) === meNum);
-          if (pairOk) {
-            renderMessage(data);
-            if (digits(data.from) === peerNum && data.id != null) {
-              sendReadReceipt([data.id]);
-            }
-          }
-        } catch (_) {}
-      };
-      ws.onclose = () => {
-        statusEl.textContent = "Uzildi";
-        statusEl.style.color = "#f87171";
-      };
-    }
-
-    connectBtn.onclick = connectWs;
-
-    attachBtn.onclick = () => {
-      const peer = digits(peerPhoneEl.value);
-      if (!peer) return alert("Avval suhbatdosh raqamini kiriting");
-      mediaInput.click();
-    };
-
-    mediaInput.onchange = async () => {
-      const allFiles = Array.from(mediaInput.files || []);
-      mediaInput.value = "";
-      const peer = digits(peerPhoneEl.value);
-      if (!allFiles.length || !peer || !ws || ws.readyState !== 1) return;
-
-      if (allFiles.length > 10) {
-        alert("Bittada eng ko‘pi bilan 10 ta rasm/video yuborish mumkin. Dastlabki 10 tasi yuboriladi.");
-      }
-      const files = allFiles.slice(0, 10);
-      const caption = msgInput.value.trim();
-      msgInput.value = "";
-
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const fd = new FormData();
-        fd.append("file", file);
-        statusEl.textContent = `Yuklanmoqda (${i + 1}/${files.length})...`;
-        try {
-          const res = await fetch("/upload-media", { method: "POST", body: fd });
-          const data = await res.json();
-          if (!res.ok || !data.ok || !data.url) {
-            alert(`${file.name}: ${data.detail || "yuklanmadi"}`);
-            continue;
-          }
-          ws.send(JSON.stringify({
-            to: peer,
-            fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
-            text: i === 0 ? caption : "",
-            audio_url: "",
-            media_url: data.url,
-            media_type: data.media_type || (file.type.startsWith("video/") ? "video" : "image"),
-            time: new Date().toISOString()
-          }));
-        } catch (_) {
-          alert(`${file.name} yuklashda xatolik yuz berdi`);
-        }
-      }
-      statusEl.textContent = ws && ws.readyState === 1 ? "Onlayn" : "Uzildi";
-    };
-
-    msgForm.onsubmit = (e) => {
-      e.preventDefault();
-      const text = msgInput.value.trim();
-      const peer = digits(peerPhoneEl.value);
-      if (!text || !peer || !ws || ws.readyState !== 1) return;
-      ws.send(JSON.stringify({
-        to: peer,
-        fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
-        text,
-        audio_url: "",
-        media_url: "",
-        media_type: "",
-        time: new Date().toISOString()
-      }));
-      msgInput.value = "";
-    };
-
-    recBtn.onclick = async () => {
-      const peer = digits(peerPhoneEl.value);
-      if (!peer) return alert("Avval suhbatdosh raqamini kiriting");
-
-      if (!recorder || recorder.state === "inactive") {
-        try {
-          activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          chunks = [];
-          recorder = new MediaRecorder(activeStream);
-          recorder.ondataavailable = (e) => {
-            if (e.data && e.data.size > 0) chunks.push(e.data);
-          };
-          recorder.onstop = async () => {
-            const mime = recorder.mimeType || "audio/webm";
-            const ext = mime.includes("mp4") ? "m4a" : "webm";
-            const blob = new Blob(chunks, { type: mime });
-            if (activeStream) {
-              activeStream.getTracks().forEach((t) => t.stop());
-              activeStream = null;
-            }
-            if (!blob.size) return;
-
-            const fd = new FormData();
-            fd.append("file", blob, `voice.${ext}`);
-            statusEl.textContent = "Yuklanmoqda...";
-            try {
-              const res = await fetch("/upload-audio", { method: "POST", body: fd });
-              const data = await res.json();
-              if (data.ok && data.url && ws && ws.readyState === 1) {
-                ws.send(JSON.stringify({
-                  to: peer,
-                  fromName: myNameEl.value.trim() || digits(myPhoneEl.value),
-                  text: "",
-                  audio_url: data.url,
-                  media_url: "",
-                  media_type: "",
-                  time: new Date().toISOString()
-                }));
-              }
-            } finally {
-              statusEl.textContent = ws && ws.readyState === 1 ? "Onlayn" : "Uzildi";
-            }
-          };
-          recorder.start();
-          recBtn.textContent = "⏹";
-          recBtn.classList.add("rec");
-        } catch (err) {
-          alert("Mikrofon ruxsati berilmadi yoki qo‘llab-quvvatlanmaydi.");
-        }
-      } else {
-        recorder.stop();
-        recBtn.textContent = "🎤";
-        recBtn.classList.remove("rec");
-      }
-    };
-
-    myPhoneEl.value = localStorage.getItem("mg_phone") || "";
-    myNameEl.value = localStorage.getItem("mg_name") || "";
-    peerPhoneEl.value = localStorage.getItem("mg_peer") || "";
-    if (myPhoneEl.value) connectWs();
-  </script>
-</body>
-</html>
+      ws.onopen =
