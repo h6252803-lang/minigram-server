@@ -468,10 +468,11 @@
     sheetDeleteBtn.onclick = async () => {
       if (!selectedMsg) return;
       const { el, id } = selectedMsg;
+      const me = digits(myPhoneEl.value);
       closeActionSheet();
       if (id) {
         try {
-          await fetch(`/messages/${encodeURIComponent(id)}`, { method: "DELETE" });
+          await fetch(`/messages/${encodeURIComponent(id)}?phone=${encodeURIComponent(me)}`, { method: "DELETE" });
         } catch (_) {}
         renderedIds.delete(String(id));
       }
@@ -479,7 +480,8 @@
     };
 
     function tickText(st) {
-      if (st === "read" || st === "delivered") return "✓✓";
+      if (st === "read") return "✓✓";
+      if (st === "delivered") return "✓✓";
       return "✓";
     }
 
@@ -490,7 +492,15 @@
       if (tick) {
         tick.dataset.status = st;
         tick.textContent = tickText(st);
+        tick.style.color = st === "read" ? "#38bdf8" : "#cbd5e1";
       }
+    }
+
+    function removeMessageById(id) {
+      const key = String(id);
+      renderedIds.delete(key);
+      const el = messagesEl.querySelector(`[data-msg-id="${CSS.escape(key)}"]`);
+      if (el) el.remove();
     }
 
     function renderMessage(m) {
@@ -517,6 +527,7 @@
         tick.className = "status-tick";
         tick.dataset.status = st;
         tick.textContent = tickText(st);
+        tick.style.color = st === "read" ? "#38bdf8" : "#cbd5e1";
         meta.appendChild(tick);
       }
 
@@ -595,7 +606,7 @@
       messagesEl.innerHTML = "";
       renderedIds.clear();
       try {
-        const res = await fetch(`/history?a=${encodeURIComponent(me)}&b=${encodeURIComponent(peer)}`);
+        const res = await fetch(`/history/${encodeURIComponent(me)}/${encodeURIComponent(peer)}`);
         if (!res.ok) return;
         const list = await res.json();
         const unreadFromPeer = [];
@@ -633,22 +644,11 @@
 
       try {
         ws = new WebSocket(wsUrl);
-      } catch (err) {
+      } catch (_) {
         setStatus("WS yaratilmadi", "#f87171");
         return;
       }
 
       ws.onopen = () => {
         setStatus("Onlayn", "#4ade80");
-        loadHistory();
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === "status" && data.id != null) {
-            applyStatusToMsg(data.id, data.status);
-          } else if (data.type === "message" && data.message) {
-            renderMessage(data.message);
-          } else if (data.from || data.text || data.media_url || data.audio_url) {
-            
+     
