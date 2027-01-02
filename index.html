@@ -640,5 +640,12 @@
       if (ws) ws.close();
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       ws = new WebSocket(`${proto}//${location.host}/ws/${me}`);
+            statusEl.textContent = "Ulanmoqda...";
+      statusEl.style.color = "#facc15";
 
+      ws.onerror = () => {
+        statusEl.textContent = "WS xato";
+        statusEl.style.color = "#f87171";
+      };
+      
       ws.onopen =
