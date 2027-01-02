@@ -2,7 +2,7 @@
 <html lang="uz">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>MiniGram</title>
   <style>
     * { box-sizing: border-box; }
@@ -67,7 +67,7 @@
       border-radius: 12px;
       max-width: 85%;
       word-break: break-word;
-      transition: transform 0.12s ease, outline 0.12s ease;
+      transition: transform 0.12s ease, opacity 0.12s ease;
     }
     .msg.me {
       align-self: flex-end;
@@ -92,9 +92,6 @@
       letter-spacing: -1px;
       color: #cbd5e1;
     }
-    .status-tick[data-status="sent"] { opacity: 0.75; }
-    .status-tick[data-status="delivered"] { opacity: 0.95; }
-    .status-tick[data-status="read"] { color: #38bdf8; opacity: 1; }
     .msg-menu-btn {
       background: transparent;
       border: none;
@@ -112,10 +109,11 @@
     .media-img {
       display: block;
       max-width: 260px;
-      width: 100%;
+      max-height: 260px;
       border-radius: 10px;
       margin-top: 4px;
-      cursor: zoom-in;
+      cursor: pointer;
+      object-fit: cover;
     }
     .video-wrap {
       position: relative;
@@ -151,7 +149,6 @@
     }
     form input { flex: 1; }
 
-    /* Fullscreen Viewer (Image + Video) */
     #viewerModal {
       position: fixed;
       inset: 0;
@@ -194,14 +191,12 @@
       display: none;
     }
     #viewerVideo {
-      width: 100%;
-      max-height: 85dvh;
-      border-radius: 12px;
-      background: #000;
+      max-width: 100%;
+      max-height: 100%;
       display: none;
+      background: #000;
     }
 
-    /* Action Sheet */
     #actionBackdrop {
       position: fixed;
       inset: 0;
@@ -232,49 +227,47 @@
 <body>
   <header>
     <span>MiniGram</span>
-    <span id="status" style="font-size:12px;color:#94a3b8;">Ulanmagan</span>
+    <span id="status" style="font-size:12px;color:#cbd5e1;">Ulanmagan</span>
   </header>
 
   <div class="box">
-    <input id="myPhone" placeholder="Sizning raqam" />
+    <input id="myPhone" placeholder="Sizning raqamingiz (+998...)" />
     <input id="myName" placeholder="Ismingiz" />
-    <input id="peerPhone" placeholder="Suhbatdosh raqam" />
+    <input id="peerPhone" placeholder="Suhbatdosh raqami" />
     <button id="connectBtn" type="button">Ulash</button>
   </div>
 
   <div id="messages"></div>
 
   <form id="msgForm">
-    <input id="mediaInput" type="file" accept="image/*,video/*" multiple hidden />
-    <button id="attachBtn" type="button" class="secondary" title="Rasm yoki video (10 tagacha)">📎</button>
+    <input id="mediaInput" type="file" accept="image/*,video/*" style="display:none" />
+    <button id="attachBtn" type="button" class="secondary">📎</button>
     <input id="msgInput" placeholder="Xabar yozing..." autocomplete="off" />
     <button id="recBtn" type="button" class="secondary">🎤</button>
     <button type="submit">Yuborish</button>
   </form>
 
-  <!-- Fullscreen Viewer -->
   <div id="viewerModal" aria-hidden="true">
     <div class="viewer-top">
-      <span id="zoomLabel" style="font-size:13px;color:#cbd5e1;">100%</span>
+      <span id="zoomLabel" style="font-size:13px;">100%</span>
       <div class="viewer-controls">
         <button id="viewerDownloadBtn" type="button" class="secondary">Yuklab olish</button>
         <button id="zoomOutBtn" type="button" class="secondary">-</button>
         <button id="zoomResetBtn" type="button" class="secondary">1x</button>
         <button id="zoomInBtn" type="button" class="secondary">+</button>
-        <button id="closeViewerBtn" type="button">✕</button>
+        <button id="closeViewerBtn" type="button" class="danger">✕</button>
       </div>
     </div>
     <div class="viewer-stage" id="viewerStage">
-      <img id="viewerImg" alt="Ko‘rish" />
+      <img id="viewerImg" alt="Ko'rish" />
       <video id="viewerVideo" controls playsinline></video>
     </div>
   </div>
 
-  <!-- Action Sheet -->
   <div id="actionBackdrop">
     <div class="action-sheet">
       <div class="action-title" id="actionTitle">Xabar amallari</div>
-      <button id="sheetDownloadBtn" type="button" class="secondary" style="display:none;">Yuklab olish</button>
+      <button id="sheetDownloadBtn" type="button" class="secondary">Yuklab olish</button>
       <button id="sheetDeleteBtn" type="button" class="danger">O‘chirish</button>
       <button id="sheetCancelBtn" type="button" class="secondary">Bekor qilish</button>
     </div>
@@ -319,11 +312,16 @@
     let viewerMode = "image";
     let viewerUrl = "";
     let scale = 1, panX = 0, panY = 0;
-    let dragStartX = 0, dragStartY = 0, isDragging = false;
+    let isDragging = false, dragStartX = 0, dragStartY = 0;
     let pinchStartDist = 0, pinchStartScale = 1, lastTap = 0;
     let selectedMsg = null;
 
     const digits = (s) => (s || "").replace(/\D/g, "");
+
+    function setStatus(text, color) {
+      statusEl.textContent = text;
+      statusEl.style.color = color;
+    }
 
     function updateViewerTransform() {
       viewerImg.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
@@ -375,7 +373,7 @@
       updateViewerTransform();
     }
 
-    async function downloadFile(url, fallbackName = "minigram-media") {
+    async function downloadFile(url, fallbackName) {
       if (!url) return;
       try {
         const res = await fetch(url);
@@ -388,7 +386,7 @@
         document.body.appendChild(a);
         a.click();
         a.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
       } catch (_) {
         window.open(url, "_blank");
       }
@@ -410,7 +408,7 @@
         pinchStartScale = scale;
       } else if (e.touches.length === 1) {
         const now = Date.now();
-        if (now - lastTap < 280) setZoom(scale > 1 ? 1 : 2.2);
+        if (now - lastTap < 280) setZoom(scale > 1 ? 1 : 2);
         lastTap = now;
         if (scale > 1) {
           isDragging = true;
@@ -427,7 +425,7 @@
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         setZoom(pinchStartScale * (Math.hypot(dx, dy) / pinchStartDist));
-      } else if (e.touches.length === 1 && isDragging && scale > 1) {
+      } else if (e.touches.length === 1 && isDragging) {
         e.preventDefault();
         panX = e.touches[0].clientX - dragStartX;
         panY = e.touches[0].clientY - dragStartY;
@@ -442,21 +440,15 @@
 
     function openActionSheet(msgEl, meta) {
       selectedMsg = { el: msgEl, ...meta };
-      messagesEl.querySelectorAll(".msg.selected").forEach((n) => n.classList.remove("selected"));
       msgEl.classList.add("selected");
-
-      const canDownload = Boolean(meta.mediaUrl);
-      sheetDownloadBtn.style.display = canDownload ? "" : "none";
-      actionTitle.textContent =
-        meta.mediaType === "video" ? "Video amallari" :
-        meta.mediaType === "image" ? "Rasm amallari" :
-        meta.hasAudio ? "Ovozli xabar" : "Xabar";
+      sheetDownloadBtn.style.display = meta.mediaUrl ? "" : "none";
+      actionTitle.textContent = meta.id ? `Xabar #${meta.id}` : "Xabar amallari";
       actionBackdrop.classList.add("open");
     }
 
     function closeActionSheet() {
       actionBackdrop.classList.remove("open");
-      if (selectedMsg && selectedMsg.el) selectedMsg.el.classList.remove("selected");
+      if (selectedMsg?.el) selectedMsg.el.classList.remove("selected");
       selectedMsg = null;
     }
 
@@ -466,7 +458,7 @@
     });
 
     sheetDownloadBtn.onclick = async () => {
-      if (!selectedMsg || !selectedMsg.mediaUrl) return;
+      if (!selectedMsg?.mediaUrl) return;
       const url = selectedMsg.mediaUrl;
       const type = selectedMsg.mediaType;
       closeActionSheet();
@@ -476,14 +468,10 @@
     sheetDeleteBtn.onclick = async () => {
       if (!selectedMsg) return;
       const { el, id } = selectedMsg;
-      const me = digits(myPhoneEl.value);
       closeActionSheet();
-
       if (id) {
         try {
-          await fetch(`/messages/${encodeURIComponent(id)}?phone=${encodeURIComponent(me)}`, {
-            method: "DELETE"
-          });
+          await fetch(`/messages/${encodeURIComponent(id)}`, { method: "DELETE" });
         } catch (_) {}
         renderedIds.delete(String(id));
       }
@@ -496,25 +484,18 @@
     }
 
     function applyStatusToMsg(id, st) {
-      if (!id) return;
-      const el = messagesEl.querySelector(`.msg[data-msg-id="${id}"] .status-tick`);
+      const el = messagesEl.querySelector(`[data-msg-id="${CSS.escape(String(id))}"]`);
       if (!el) return;
-      el.dataset.status = st;
-      el.textContent = tickText(st);
-    }
-
-    function sendReadReceipt(ids) {
-      const peer = digits(peerPhoneEl.value);
-      if (!peer || !ws || ws.readyState !== 1) return;
-      ws.send(JSON.stringify({ type: "read", peer, ids: Array.isArray(ids) ? ids : [] }));
+      const tick = el.querySelector(".status-tick");
+      if (tick) {
+        tick.dataset.status = st;
+        tick.textContent = tickText(st);
+      }
     }
 
     function renderMessage(m) {
       const msgId = m.id != null ? String(m.id) : "";
-      if (msgId && renderedIds.has(msgId)) {
-        if (m.status) applyStatusToMsg(msgId, m.status);
-        return;
-      }
+      if (msgId && renderedIds.has(msgId)) return;
       if (msgId) renderedIds.add(msgId);
 
       const me = digits(myPhoneEl.value);
@@ -527,7 +508,7 @@
       meta.className = "meta";
 
       const nameSpan = document.createElement("span");
-      nameSpan.textContent = m.fromName || m.from || "User";
+      nameSpan.textContent = m.fromName || m.from || "Foydalanuvchi";
       meta.appendChild(nameSpan);
 
       if (isMe) {
@@ -540,6 +521,7 @@
       }
 
       const menuBtn = document.createElement("button");
+      menuBtn.type = "button";
       menuBtn.className = "msg-menu-btn";
       menuBtn.innerHTML = "&#8942;";
       menuBtn.onclick = (e) => {
@@ -547,12 +529,10 @@
         openActionSheet(div, {
           id: msgId,
           mediaUrl: m.media_url || "",
-          mediaType: m.media_type || (m.media_url ? "image" : ""),
-          hasAudio: Boolean(m.audio_url)
+          mediaType: m.media_type || (m.audio_url ? "audio" : "image")
         });
       };
       meta.appendChild(menuBtn);
-
       div.appendChild(meta);
 
       if (m.text) {
@@ -560,11 +540,11 @@
         p.textContent = m.text;
         div.appendChild(p);
       }
+
       if (m.media_url) {
         if (m.media_type === "video") {
           const wrap = document.createElement("div");
           wrap.className = "video-wrap";
-
           const video = document.createElement("video");
           video.className = "media-video";
           video.controls = true;
@@ -576,13 +556,12 @@
           const openBtn = document.createElement("button");
           openBtn.type = "button";
           openBtn.className = "expand-video-btn";
-          openBtn.textContent = "⛶ Katta ekranda ochish";
+          openBtn.textContent = "⛶ Katta ochish";
           openBtn.onclick = (e) => {
             e.stopPropagation();
             openVideoViewer(m.media_url);
           };
           wrap.appendChild(openBtn);
-
           div.appendChild(wrap);
         } else {
           const img = document.createElement("img");
@@ -597,10 +576,10 @@
           div.appendChild(img);
         }
       }
+
       if (m.audio_url) {
         const audio = document.createElement("audio");
         audio.controls = true;
-        audio.preload = "metadata";
         audio.src = m.audio_url;
         div.appendChild(audio);
       }
@@ -616,7 +595,7 @@
       messagesEl.innerHTML = "";
       renderedIds.clear();
       try {
-        const res = await fetch(`/history/${me}/${peer}`);
+        const res = await fetch(`/history?a=${encodeURIComponent(me)}&b=${encodeURIComponent(peer)}`);
         if (!res.ok) return;
         const list = await res.json();
         const unreadFromPeer = [];
@@ -626,26 +605,50 @@
             unreadFromPeer.push(m.id);
           }
         });
-        if (unreadFromPeer.length > 0) sendReadReceipt(unreadFromPeer);
+        if (unreadFromPeer.length > 0 && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "read", ids: unreadFromPeer, peer }));
+        }
       } catch (_) {}
     }
 
     function connectWs() {
       const me = digits(myPhoneEl.value);
-      if (!me) return alert("Raqamingizni kiriting");
+      if (!me) {
+        setStatus("Raqam kiriting", "#f87171");
+        return alert("Raqamingizni kiriting");
+      }
+
       localStorage.setItem("mg_phone", me);
       localStorage.setItem("mg_name", myNameEl.value.trim());
       localStorage.setItem("mg_peer", digits(peerPhoneEl.value));
 
-      if (ws) ws.close();
-      const proto = location.protocol === "https:" ? "wss:" : "ws:";
-      ws = new WebSocket(`${proto}//${location.host}/ws/${me}`);
-            statusEl.textContent = "Ulanmoqda...";
-      statusEl.style.color = "#facc15";
+      if (ws) {
+        try { ws.close(); } catch (_) {}
+        ws = null;
+      }
 
-      ws.onerror = () => {
-        statusEl.textContent = "WS xato";
-        statusEl.style.color = "#f87171";
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${proto}//${location.host}/ws/${encodeURIComponent(me)}`;
+      setStatus("Ulanmoqda...", "#facc15");
+
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (err) {
+        setStatus("WS yaratilmadi", "#f87171");
+        return;
+      }
+
+      ws.onopen = () => {
+        setStatus("Onlayn", "#4ade80");
+        loadHistory();
       };
-      
-      ws.onopen =
+
+      ws.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data.type === "status" && data.id != null) {
+            applyStatusToMsg(data.id, data.status);
+          } else if (data.type === "message" && data.message) {
+            renderMessage(data.message);
+          } else if (data.from || data.text || data.media_url || data.audio_url) {
+            
